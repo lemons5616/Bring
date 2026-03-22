@@ -1,0 +1,662 @@
+-- BringGUI Script (LocalScript - colócalo en StarterPlayerScripts o StarterCharacterScripts)
+-- =====================================================================
+-- BRING SYSTEM GUI - by Claude
+-- =====================================================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+
+-- =====================================================================
+-- ESTADO GLOBAL
+-- =====================================================================
+local State = {
+	bringAllActive   = false,
+	bring1x1Active   = false,
+	shouldLoop       = true,
+	queue1x1         = {},
+	queue1x1Index    = 1,
+	textboxTarget    = nil,   -- Player object o nil
+	bringAllSlider   = 6,     -- studs
+	killed           = {},    -- [Player] = true si fue "matado" manualmente en esta sesión
+}
+
+-- =====================================================================
+-- UTILIDADES
+-- =====================================================================
+local function getRootPart(player)
+	local char = player.Character
+	if not char then return nil end
+	return char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getHumanoid(player)
+	local char = player.Character
+	if not char then return nil end
+	return char:FindFirstChildOfClass("Humanoid")
+end
+
+local function isAlive(player)
+	local hum = getHumanoid(player)
+	return hum ~= nil and hum.Health > 0
+end
+
+local function bringPlayerTo(player, targetCFrame, offset)
+	local root = getRootPart(player)
+	if root then
+		root.CFrame = targetCFrame * CFrame.new(offset or Vector3.new(0,0,0))
+	end
+end
+
+local function getMyRoot()
+	local char = LocalPlayer.Character
+	if not char then return nil end
+	return char:FindFirstChild("HumanoidRootPart")
+end
+
+local function copyToClipboard(text)
+	setclipboard(text) -- Funciona en executors (Synapse, KRNL, etc.)
+end
+
+-- =====================================================================
+-- LÓGICA DE BRING
+-- =====================================================================
+
+-- Traer un jugador enfrente del LocalPlayer con radio
+local function bringOne(player, radius)
+	local myRoot = getMyRoot()
+	if not myRoot then return end
+	local r = radius or State.bringAllSlider
+	local angle = math.random() * math.pi * 2
+	local offset = Vector3.new(math.cos(angle) * r, 0, math.sin(angle) * r)
+	local root = getRootPart(player)
+	if root then
+		root.CFrame = myRoot.CFrame * CFrame.new(offset)
+	end
+end
+
+-- =====================================================================
+-- BUCLE PRINCIPAL DE BRING (RunService)
+-- =====================================================================
+local lastBringTime = 0
+local BRING_INTERVAL = 0.2 -- segundos entre actualizaciones
+
+RunService.Heartbeat:Connect(function()
+	local now = tick()
+	if now - lastBringTime < BRING_INTERVAL then return end
+	lastBringTime = now
+
+	local myRoot = getMyRoot()
+	if not myRoot then return end
+
+	-- ── BRING ALL ────────────────────────────────────────────────────
+	if State.bringAllActive then
+		local allPlayers = Players:GetPlayers()
+		for _, p in ipairs(allPlayers) do
+			if p ~= LocalPlayer and isAlive(p) then
+				bringOne(p, State.bringAllSlider)
+			end
+		end
+	end
+
+	-- ── BRING 1x1 ───────────────────────────────────────────────────
+	if State.bring1x1Active then
+		-- Construir cola si está vacía o necesita refresh
+		if #State.queue1x1 == 0 then
+			State.queue1x1 = {}
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p ~= LocalPlayer then
+					table.insert(State.queue1x1, p)
+				end
+			end
+			State.queue1x1Index = 1
+		end
+
+		-- Avanzar si el actual ya murió o se fue
+		local current = State.queue1x1[State.queue1x1Index]
+		if current then
+			if not isAlive(current) then
+				-- Murió → avanza
+				State.queue1x1Index = State.queue1x1Index + 1
+				if State.queue1x1Index > #State.queue1x1 then
+					if State.shouldLoop then
+						-- Reconstruir cola (excluyendo muertos sin respawn aún)
+						State.queue1x1 = {}
+						for _, p in ipairs(Players:GetPlayers()) do
+							if p ~= LocalPlayer then
+								table.insert(State.queue1x1, p)
+							end
+						end
+						State.queue1x1Index = 1
+					else
+						State.bring1x1Active = false
+						-- actualizar toggle visual (se maneja abajo)
+					end
+				end
+			else
+				bringOne(current, State.bringAllSlider)
+			end
+		end
+	end
+
+	-- ── TEXTBOX TARGET ───────────────────────────────────────────────
+	if State.textboxTarget then
+		local p = State.textboxTarget
+		-- Verificar que sigue en el juego
+		if not p.Parent then
+			State.textboxTarget = nil
+		elseif isAlive(p) then
+			bringOne(p, State.bringAllSlider)
+		end
+		-- Si murió, simplemente deja de bringear (no resetea automáticamente)
+	end
+end)
+
+-- =====================================================================
+-- CONSTRUIR LA GUI
+-- =====================================================================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "BringSystemGUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = LocalPlayer.PlayerGui
+
+-- ── TOGGLE BUTTON (abre/cierra) ──────────────────────────────────────
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Size = UDim2.new(0, 36, 0, 36)
+ToggleBtn.Position = UDim2.new(0, 10, 0.5, -18)
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+ToggleBtn.TextColor3 = Color3.fromRGB(255,255,255)
+ToggleBtn.Text = "B"
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.TextSize = 16
+ToggleBtn.BorderSizePixel = 0
+ToggleBtn.ZIndex = 10
+ToggleBtn.Parent = ScreenGui
+Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 8)
+
+-- ── VENTANA PRINCIPAL ────────────────────────────────────────────────
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 380, 0, 440)
+MainFrame.Position = UDim2.new(0.5, -190, 0.5, -220)
+MainFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 22)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Draggable = true
+MainFrame.Parent = ScreenGui
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
+
+-- Borde sutil
+local stroke = Instance.new("UIStroke", MainFrame)
+stroke.Color = Color3.fromRGB(60, 60, 100)
+stroke.Thickness = 1
+
+-- ── TOPBAR ───────────────────────────────────────────────────────────
+local TopBar = Instance.new("Frame")
+TopBar.Size = UDim2.new(1, 0, 0, 34)
+TopBar.BackgroundColor3 = Color3.fromRGB(22, 22, 38)
+TopBar.BorderSizePixel = 0
+TopBar.Parent = MainFrame
+Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 10)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -40, 1, 0)
+Title.Position = UDim2.new(0, 10, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "⚡ Bring System"
+Title.TextColor3 = Color3.fromRGB(180, 180, 255)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 14
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = TopBar
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 26, 0, 26)
+CloseBtn.Position = UDim2.new(1, -30, 0, 4)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+CloseBtn.Text = "✕"
+CloseBtn.TextColor3 = Color3.fromRGB(255,255,255)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 12
+CloseBtn.BorderSizePixel = 0
+CloseBtn.Parent = TopBar
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
+
+-- ── CONTENT AREA ─────────────────────────────────────────────────────
+local Content = Instance.new("Frame")
+Content.Size = UDim2.new(1, -10, 1, -44)
+Content.Position = UDim2.new(0, 5, 0, 39)
+Content.BackgroundTransparency = 1
+Content.Parent = MainFrame
+
+-- ── LADO IZQUIERDO: Lista de jugadores ───────────────────────────────
+local LeftPanel = Instance.new("Frame")
+LeftPanel.Size = UDim2.new(0, 210, 1, 0)
+LeftPanel.BackgroundColor3 = Color3.fromRGB(18, 18, 28)
+LeftPanel.BorderSizePixel = 0
+LeftPanel.Parent = Content
+Instance.new("UICorner", LeftPanel).CornerRadius = UDim.new(0, 8)
+
+local ListTitle = Instance.new("TextLabel")
+ListTitle.Size = UDim2.new(1, 0, 0, 24)
+ListTitle.BackgroundTransparency = 1
+ListTitle.Text = "Jugadores"
+ListTitle.TextColor3 = Color3.fromRGB(140,140,200)
+ListTitle.Font = Enum.Font.GothamBold
+ListTitle.TextSize = 12
+ListTitle.Parent = LeftPanel
+
+local ScrollFrame = Instance.new("ScrollingFrame")
+ScrollFrame.Size = UDim2.new(1, -4, 1, -28)
+ScrollFrame.Position = UDim2.new(0, 2, 0, 26)
+ScrollFrame.BackgroundTransparency = 1
+ScrollFrame.BorderSizePixel = 0
+ScrollFrame.ScrollBarThickness = 3
+ScrollFrame.ScrollBarImageColor3 = Color3.fromRGB(80, 80, 160)
+ScrollFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+ScrollFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+ScrollFrame.Parent = LeftPanel
+
+local ListLayout = Instance.new("UIListLayout", ScrollFrame)
+ListLayout.Padding = UDim.new(0, 3)
+ListLayout.SortOrder = Enum.SortOrder.Name
+
+local ListPadding = Instance.new("UIPadding", ScrollFrame)
+ListPadding.PaddingLeft = UDim.new(0, 3)
+ListPadding.PaddingRight = UDim.new(0, 3)
+
+-- ── LADO DERECHO: Controles ───────────────────────────────────────────
+local RightPanel = Instance.new("Frame")
+RightPanel.Size = UDim2.new(1, -218, 1, 0)
+RightPanel.Position = UDim2.new(0, 215, 0, 0)
+RightPanel.BackgroundTransparency = 1
+RightPanel.Parent = Content
+
+-- Helper: crear toggle button
+local function makeToggle(parent, text, posY)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 32)
+	btn.Position = UDim2.new(0, 0, 0, posY)
+	btn.BackgroundColor3 = Color3.fromRGB(30, 30, 50)
+	btn.TextColor3 = Color3.fromRGB(200,200,255)
+	btn.Text = "● " .. text .. ": OFF"
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.BorderSizePixel = 0
+	btn.Parent = parent
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+
+	local active = false
+	local function setActive(val)
+		active = val
+		if active then
+			btn.BackgroundColor3 = Color3.fromRGB(40, 80, 40)
+			btn.TextColor3 = Color3.fromRGB(100,255,100)
+			btn.Text = "● " .. text .. ": ON"
+		else
+			btn.BackgroundColor3 = Color3.fromRGB(30, 30, 50)
+			btn.TextColor3 = Color3.fromRGB(200,200,255)
+			btn.Text = "● " .. text .. ": OFF"
+		end
+	end
+
+	return btn, setActive, function() return active end
+end
+
+local y = 0
+
+-- ── BRING ALL TOGGLE ────────────────────────────────────────
+local BringAllBtn, setBringAllActive, isBringAllActive = makeToggle(RightPanel, "Bring All", y)
+y = y + 36
+
+-- ── BRING 1x1 TOGGLE ────────────────────────────────────────
+local Bring1x1Btn, setBring1x1Active, isBring1x1Active = makeToggle(RightPanel, "Bring 1x1", y)
+y = y + 36
+
+-- ── SHOULD LOOP TOGGLE ──────────────────────────────────────
+local ShouldLoopBtn, setShouldLoopActive, isShouldLoopActive = makeToggle(RightPanel, "ShouldLoop", y)
+y = y + 36
+setShouldLoopActive(true) -- default ON
+State.shouldLoop = true
+
+-- ── UNBRING BUTTON ──────────────────────────────────────────
+local UnbringBtn = Instance.new("TextButton")
+UnbringBtn.Size = UDim2.new(1, 0, 0, 28)
+UnbringBtn.Position = UDim2.new(0, 0, 0, y)
+UnbringBtn.BackgroundColor3 = Color3.fromRGB(120, 30, 30)
+UnbringBtn.TextColor3 = Color3.fromRGB(255,180,180)
+UnbringBtn.Text = "🚫 Unbring All"
+UnbringBtn.Font = Enum.Font.GothamBold
+UnbringBtn.TextSize = 11
+UnbringBtn.BorderSizePixel = 0
+UnbringBtn.Parent = RightPanel
+Instance.new("UICorner", UnbringBtn).CornerRadius = UDim.new(0, 7)
+y = y + 32
+
+-- ── SLIDER LABEL ────────────────────────────────────────────
+local SliderLabel = Instance.new("TextLabel")
+SliderLabel.Size = UDim2.new(1, 0, 0, 18)
+SliderLabel.Position = UDim2.new(0, 0, 0, y)
+SliderLabel.BackgroundTransparency = 1
+SliderLabel.Text = "Radio: 6 studs"
+SliderLabel.TextColor3 = Color3.fromRGB(140,140,190)
+SliderLabel.Font = Enum.Font.Gotham
+SliderLabel.TextSize = 11
+SliderLabel.Parent = RightPanel
+y = y + 20
+
+-- Slider track
+local SliderTrack = Instance.new("Frame")
+SliderTrack.Size = UDim2.new(1, 0, 0, 10)
+SliderTrack.Position = UDim2.new(0, 0, 0, y)
+SliderTrack.BackgroundColor3 = Color3.fromRGB(40, 40, 60)
+SliderTrack.BorderSizePixel = 0
+SliderTrack.Parent = RightPanel
+Instance.new("UICorner", SliderTrack).CornerRadius = UDim.new(0, 5)
+
+local SliderFill = Instance.new("Frame")
+SliderFill.Size = UDim2.new(6/30, 0, 1, 0) -- 6 de 30 max
+SliderFill.BackgroundColor3 = Color3.fromRGB(80, 80, 220)
+SliderFill.BorderSizePixel = 0
+SliderFill.Parent = SliderTrack
+Instance.new("UICorner", SliderFill).CornerRadius = UDim.new(0, 5)
+
+local SliderKnob = Instance.new("TextButton")
+SliderKnob.Size = UDim2.new(0, 14, 0, 14)
+SliderKnob.Position = UDim2.new(6/30, -7, 0.5, -7)
+SliderKnob.BackgroundColor3 = Color3.fromRGB(140, 140, 255)
+SliderKnob.Text = ""
+SliderKnob.BorderSizePixel = 0
+SliderKnob.Parent = SliderTrack
+Instance.new("UICorner", SliderKnob).CornerRadius = UDim.new(0.5, 0)
+
+-- Slider lógica
+local draggingSlider = false
+SliderKnob.MouseButton1Down:Connect(function() draggingSlider = true end)
+UserInputService.InputEnded:Connect(function(i)
+	if i.UserInputType == Enum.UserInputType.MouseButton1 then
+		draggingSlider = false
+	end
+end)
+UserInputService.InputChanged:Connect(function(i)
+	if draggingSlider and i.UserInputType == Enum.UserInputType.MouseMovement then
+		local absPos = SliderTrack.AbsolutePosition.X
+		local absSize = SliderTrack.AbsoluteSize.X
+		local rel = math.clamp((i.Position.X - absPos) / absSize, 0, 1)
+		local studs = math.floor(rel * 29) + 1 -- 1..30
+		State.bringAllSlider = studs
+		SliderFill.Size = UDim2.new(rel, 0, 1, 0)
+		SliderKnob.Position = UDim2.new(rel, -7, 0.5, -7)
+		SliderLabel.Text = "Radio: " .. studs .. " studs"
+	end
+end)
+y = y + 18
+
+-- ── TEXTBOX BRING ────────────────────────────────────────────
+local TBLabel = Instance.new("TextLabel")
+TBLabel.Size = UDim2.new(1, 0, 0, 16)
+TBLabel.Position = UDim2.new(0, 0, 0, y)
+TBLabel.BackgroundTransparency = 1
+TBLabel.Text = "Bring por nombre:"
+TBLabel.TextColor3 = Color3.fromRGB(140,140,190)
+TBLabel.Font = Enum.Font.Gotham
+TBLabel.TextSize = 11
+TBLabel.Parent = RightPanel
+y = y + 18
+
+local NameBox = Instance.new("TextBox")
+NameBox.Size = UDim2.new(1, 0, 0, 28)
+NameBox.Position = UDim2.new(0, 0, 0, y)
+NameBox.BackgroundColor3 = Color3.fromRGB(25, 25, 40)
+NameBox.TextColor3 = Color3.fromRGB(220,220,255)
+NameBox.PlaceholderText = "Nick o DisplayName..."
+NameBox.PlaceholderColor3 = Color3.fromRGB(80,80,120)
+NameBox.Text = ""
+NameBox.Font = Enum.Font.Gotham
+NameBox.TextSize = 11
+NameBox.BorderSizePixel = 0
+NameBox.ClearTextOnFocus = false
+NameBox.Parent = RightPanel
+Instance.new("UICorner", NameBox).CornerRadius = UDim.new(0, 6)
+local stroke2 = Instance.new("UIStroke", NameBox)
+stroke2.Color = Color3.fromRGB(60,60,120)
+stroke2.Thickness = 1
+y = y + 32
+
+local BringNameBtn = Instance.new("TextButton")
+BringNameBtn.Size = UDim2.new(1, 0, 0, 26)
+BringNameBtn.Position = UDim2.new(0, 0, 0, y)
+BringNameBtn.BackgroundColor3 = Color3.fromRGB(40, 60, 140)
+BringNameBtn.TextColor3 = Color3.fromRGB(180,200,255)
+BringNameBtn.Text = "▶ Bring"
+BringNameBtn.Font = Enum.Font.GothamBold
+BringNameBtn.TextSize = 11
+BringNameBtn.BorderSizePixel = 0
+BringNameBtn.Parent = RightPanel
+Instance.new("UICorner", BringNameBtn).CornerRadius = UDim.new(0, 6)
+
+-- =====================================================================
+-- LÓGICA DE TOGGLES
+-- =====================================================================
+BringAllBtn.MouseButton1Click:Connect(function()
+	local newVal = not isBringAllActive()
+	setBringAllActive(newVal)
+	State.bringAllActive = newVal
+	if newVal and isBring1x1Active() then
+		-- Cancelar 1x1
+		setBring1x1Active(false)
+		State.bring1x1Active = false
+		State.queue1x1 = {}
+		State.queue1x1Index = 1
+	end
+end)
+
+Bring1x1Btn.MouseButton1Click:Connect(function()
+	local newVal = not isBring1x1Active()
+	setBring1x1Active(newVal)
+	State.bring1x1Active = newVal
+	State.queue1x1 = {}
+	State.queue1x1Index = 1
+	if newVal and isBringAllActive() then
+		-- Cancelar bring all
+		setBringAllActive(false)
+		State.bringAllActive = false
+	end
+end)
+
+ShouldLoopBtn.MouseButton1Click:Connect(function()
+	local newVal = not isShouldLoopActive()
+	setShouldLoopActive(newVal)
+	State.shouldLoop = newVal
+end)
+
+UnbringBtn.MouseButton1Click:Connect(function()
+	State.bringAllActive = false
+	State.bring1x1Active = false
+	State.textboxTarget = nil
+	State.queue1x1 = {}
+	State.queue1x1Index = 1
+	setBringAllActive(false)
+	setBring1x1Active(false)
+	NameBox.Text = ""
+end)
+
+-- ── BRING POR NOMBRE ─────────────────────────────────────────────────
+local function findPlayerByName(name)
+	name = name:lower()
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer then
+			if p.Name:lower() == name or p.DisplayName:lower() == name then
+				return p
+			end
+		end
+	end
+	-- Búsqueda parcial
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer then
+			if p.Name:lower():find(name, 1, true) or p.DisplayName:lower():find(name, 1, true) then
+				return p
+			end
+		end
+	end
+	return nil
+end
+
+BringNameBtn.MouseButton1Click:Connect(function()
+	local name = NameBox.Text
+	if name == "" then return end
+	local p = findPlayerByName(name)
+	if p then
+		State.textboxTarget = p
+		-- Feedback visual
+		BringNameBtn.Text = "✓ Bringing: " .. p.Name
+		task.delay(1.5, function()
+			BringNameBtn.Text = "▶ Bring"
+		end)
+	else
+		BringNameBtn.Text = "✗ No encontrado"
+		task.delay(1.5, function()
+			BringNameBtn.Text = "▶ Bring"
+		end)
+	end
+end)
+
+-- =====================================================================
+-- LISTA DE JUGADORES
+-- =====================================================================
+local playerEntries = {} -- [Player] = Frame
+
+local function makePlayerEntry(player)
+	if player == LocalPlayer then return end
+	if playerEntries[player] then return end
+
+	local entry = Instance.new("Frame")
+	entry.Name = player.Name
+	entry.Size = UDim2.new(1, 0, 0, 50)
+	entry.BackgroundColor3 = Color3.fromRGB(22, 22, 38)
+	entry.BorderSizePixel = 0
+	entry.Parent = ScrollFrame
+	Instance.new("UICorner", entry).CornerRadius = UDim.new(0, 6)
+
+	local nameLabel = Instance.new("TextLabel")
+	nameLabel.Size = UDim2.new(1, -4, 0, 22)
+	nameLabel.Position = UDim2.new(0, 4, 0, 2)
+	nameLabel.BackgroundTransparency = 1
+	nameLabel.Text = player.DisplayName ~= player.Name
+		and (player.DisplayName .. "\n@" .. player.Name)
+		or player.Name
+	nameLabel.TextColor3 = Color3.fromRGB(200,200,255)
+	nameLabel.Font = Enum.Font.Gotham
+	nameLabel.TextSize = 10
+	nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+	nameLabel.TextWrapped = true
+	nameLabel.Parent = entry
+
+	-- Botones bring y copy
+	local BringBtn = Instance.new("TextButton")
+	BringBtn.Size = UDim2.new(0.5, -3, 0, 22)
+	BringBtn.Position = UDim2.new(0, 0, 1, -24)
+	BringBtn.BackgroundColor3 = Color3.fromRGB(40, 60, 140)
+	BringBtn.TextColor3 = Color3.fromRGB(180,200,255)
+	BringBtn.Text = "Bring"
+	BringBtn.Font = Enum.Font.GothamBold
+	BringBtn.TextSize = 10
+	BringBtn.BorderSizePixel = 0
+	BringBtn.Parent = entry
+	Instance.new("UICorner", BringBtn).CornerRadius = UDim.new(0, 5)
+
+	local CopyBtn = Instance.new("TextButton")
+	CopyBtn.Size = UDim2.new(0.5, -3, 0, 22)
+	CopyBtn.Position = UDim2.new(0.5, 3, 1, -24)
+	CopyBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 70)
+	CopyBtn.TextColor3 = Color3.fromRGB(180,180,220)
+	CopyBtn.Text = "Copy"
+	CopyBtn.Font = Enum.Font.GothamBold
+	CopyBtn.TextSize = 10
+	CopyBtn.BorderSizePixel = 0
+	CopyBtn.Parent = entry
+	Instance.new("UICorner", CopyBtn).CornerRadius = UDim.new(0, 5)
+
+	BringBtn.MouseButton1Click:Connect(function()
+		bringOne(player, State.bringAllSlider)
+		BringBtn.Text = "✓"
+		task.delay(1, function() BringBtn.Text = "Bring" end)
+	end)
+
+	CopyBtn.MouseButton1Click:Connect(function()
+		pcall(function()
+			copyToClipboard(player.Name)
+		end)
+		CopyBtn.Text = "✓ Copied"
+		task.delay(1, function() CopyBtn.Text = "Copy" end)
+	end)
+
+	playerEntries[player] = entry
+end
+
+local function removePlayerEntry(player)
+	if playerEntries[player] then
+		playerEntries[player]:Destroy()
+		playerEntries[player] = nil
+	end
+	-- Limpiar de la cola 1x1
+	for i, p in ipairs(State.queue1x1) do
+		if p == player then
+			table.remove(State.queue1x1, i)
+			if State.queue1x1Index > i then
+				State.queue1x1Index = State.queue1x1Index - 1
+			end
+			break
+		end
+	end
+	-- Limpiar textbox target
+	if State.textboxTarget == player then
+		State.textboxTarget = nil
+	end
+end
+
+-- Inicializar jugadores existentes
+for _, p in ipairs(Players:GetPlayers()) do
+	makePlayerEntry(p)
+end
+
+Players.PlayerAdded:Connect(function(p)
+	task.wait(0.1)
+	makePlayerEntry(p)
+end)
+
+Players.PlayerRemoving:Connect(function(p)
+	removePlayerEntry(p)
+end)
+
+-- =====================================================================
+-- ABRIR / CERRAR
+-- =====================================================================
+local guiVisible = true
+
+local function toggleGui()
+	guiVisible = not guiVisible
+	MainFrame.Visible = guiVisible
+	ToggleBtn.Text = guiVisible and "✕" or "B"
+end
+
+ToggleBtn.MouseButton1Click:Connect(toggleGui)
+CloseBtn.MouseButton1Click:Connect(toggleGui)
+
+-- =====================================================================
+-- ANIMACIÓN DE APERTURA
+-- =====================================================================
+MainFrame.Size = UDim2.new(0, 0, 0, 0)
+MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+
+TweenService:Create(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+	Size = UDim2.new(0, 380, 0, 440),
+	Position = UDim2.new(0.5, -190, 0.5, -220)
+}):Play()
+
+print("[BringSystem] GUI cargada correctamente.")
